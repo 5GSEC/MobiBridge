@@ -1,0 +1,21 @@
+{
+  "FGT1588": {
+    "Name": "Downgrade to insecure protocols",
+    "Description": "An adversary forces the UE to use null ciphering or weaker integrity algorithms so traffic can be sniffed.",
+    "Tactics": ["Defense Evasion", "Collection"],
+    "Platform": "RAN",
+    "Procedure Examples": [{"name": "Null cipher", "description": "A rogue base station selects the null cipher (NEA0) during security mode."}]
+  },
+  "FGT5018.001": {
+    "Name": "Vandalism of Network Infrastructure: Cabling and junction boxes",
+    "Description": "An adversary targets unprotected cables and junction boxes in order to disrupt service.",
+    "Tactics": "Impact",
+    "Platform": "phys & env"
+  },
+  "FGT1499.003": {
+    "Name": "Blind DoS",
+    "Description": "An adversary connects with the S-TMSI of a victim UE so the network releases the victim's RRC connection.",
+    "Tactics": "Impact",
+    "Platform": "RAN"
+  }
+}

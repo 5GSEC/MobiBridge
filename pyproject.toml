@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mobibridge"
+version = "0.1.0"
+description = "Bridge layer between 5GSEC applications (5GNAPP, MobiLLM) and O-RAN environments"
+readme = "README.md"
+# Table form (not an SPDX string) so the build also works with older pip/packaging,
+# e.g. Ubuntu 22.04's system pip.
+license = { file = "LICENSE" }
+classifiers = ["License :: OSI Approved :: Apache Software License"]
+requires-python = ">=3.10"
+authors = [{ name = "5GSEC" }]
+dependencies = ["pydantic>=2.5"]
+
+[project.optional-dependencies]
+# O-RAN SC near-RT RIC: SDL (Redis) and Kubernetes access.
+osc = ["redis>=5", "kubernetes>=29"]
+# Semantic search over MITRE FiGHT (keyword search works without it).
+semantic = ["sentence-transformers>=2.2", "numpy>=1.24"]
+# LangChain tools for MobiLLM.
+langchain = ["langchain-core>=0.3"]
+dev = ["pytest>=8", "ruff>=0.6", "langchain-core>=0.3"]
+
+[project.urls]
+Repository = "https://github.com/5GSEC/MobiBridge"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mobibridge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

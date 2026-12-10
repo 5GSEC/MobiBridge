@@ -1,0 +1,133 @@
+# MobiBridge
+
+The bridge layer between 5GSEC applications and O-RAN environments.
+
+[5GNAPP](https://github.com/5GSEC/5GNAPP) (dashboard) and
+[MobiLLM](https://github.com/5GSEC/MobiLLM) (LLM security agents) both need to read
+network telemetry, manage xApps, inspect and tune the RAN, and look up threat
+knowledge. MobiBridge is the one place that does this, behind interfaces that don't
+change when the environment does.
+
+```
+      5GNAPP backend (REST)            MobiLLM agents (LangChain tools)
+                 \                        /
+        ┌──────────────────────────────────────────┐
+        │ Operations catalog   (mobibridge.ops)     │  one typed definition per action:
+        │                                           │  parameters, description, risk tier
+        ├──────────────────────────────────────────┤
+        │ Safety  (mobibridge.safety)               │  approvals · audit log · locks
+        ├──────────────────────────────────────────┤
+        │ Capabilities  (mobibridge.ports)          │
+        │  TelemetryStore  XAppManager              │
+        │  RanController   ThreatKnowledge          │
+        ├──────────┬──────────┬─────────┬──────────┤
+        │ osc      │ oai      │ ocudu   │ sim      │  adapters, chosen per profile
+        │ RIC SDL, │ CU config│         │ sample   │  + mitre (FiGHT)
+        │ k8s      │ + restart│         │ data     │
+        └──────────┴──────────┴─────────┴──────────┘
+```
+
+## Capabilities and adapters
+
+| Capability | What it does | Adapters |
+| --- | --- | --- |
+| `TelemetryStore` | UE/BS MobiFlow records and xApp security events | `sim` ✅, `osc` (SDL via Redis) 🚧 |
+| `XAppManager` | xApp catalog, pod status, build / deploy / undeploy | `sim` ✅, `osc` (Kubernetes) 🚧 |
+| `RanController` | read, validate, apply and roll back config; restart; health | `sim` ✅, `oai` ✅, `ocudu` 🚧 |
+| `ThreatKnowledge` | MITRE FiGHT techniques: lookup and search | `mitre` ✅ (keyword; semantic with the `semantic` extra) |
+
+✅ implemented · 🚧 planned (stubs raise `NotImplementedError`)
+
+## Install
+
+```bash
+pip install -e ".[dev]"            # from a checkout; extras: osc, semantic, langchain
+```
+
+Requires Python 3.10+.
+
+## Usage
+
+```python
+from mobibridge import Bridge, ApprovalRequired
+
+bridge = Bridge.from_config()  # profile from MOBIBRIDGE_* env vars (default: sim)
+
+# Typed reads
+network = bridge.network()  # cells and attached UEs
+events = bridge.run("list_events", {"active_only": True, "limit": 20}, actor="dashboard")
+
+# Disruptive actions need a human approval bound to the exact arguments
+try:
+    bridge.run("restart_ran", actor="mobillm")
+except ApprovalRequired as e:
+    request_id = e.request.id  # show e.request.summary to a person
+bridge.approvals.approve(request_id, "alice")  # e.g. from the 5GNAPP UI
+bridge.run("restart_ran", actor="mobillm", approval_id=request_id)
+```
+
+For MobiLLM, generate LangChain tools from the same catalog:
+
+```python
+from mobibridge.frontends.langchain import langchain_tools
+
+tools = langchain_tools(bridge, names=["list_events", "list_ue_flows", "search_techniques"])
+```
+
+Disruptive tools return `{"status": "approval_required", "approval_id": ...}` on the
+first call and act only when called again with an approved `approval_id`.
+
+### Operations
+
+| Risk | Operations |
+| --- | --- |
+| read | `get_network`, `list_ue_flows`, `list_bs_flows`, `list_events`, `describe_telemetry`, `list_services`, `list_xapps`, `get_ran_config`, `check_ran_config`, `get_ran_health`, `get_technique`, `search_techniques` |
+| write (audited) | `build_xapp` |
+| disruptive (approval + audit) | `deploy_xapp`, `undeploy_xapp`, `apply_ran_config`, `rollback_ran_config`, `restart_ran` |
+
+Read results are bounded (`limit`, filters by UE / cell / source) so they fit in an
+LLM's context. RAN config changes carry the `version` they were based on, so a change
+made from a stale read is rejected instead of overwriting someone else's edit.
+
+## Configuration
+
+| Variable | Values / meaning |
+| --- | --- |
+| `MOBIBRIDGE_TELEMETRY`, `MOBIBRIDGE_XAPPS` | `sim` (default) or `osc`. `SIMULATION_MODE=false` also selects `osc` |
+| `MOBIBRIDGE_RAN` | `sim` (default), `oai`, `ocudu` or `none` |
+| `MOBIBRIDGE_OAI_CONFIG_PATH` | OAI CU config file (falls back to `OAI_RAN_CU_CONFIG_PATH`) |
+| `MOBIBRIDGE_OAI_RESTART` | `;`-separated restart commands, run without a shell in the config's folder |
+| `MOBIBRIDGE_XAPP_ROOT` | Where xApps are cloned (falls back to `XAPP_ROOT_PATH`) |
+| `MOBIBRIDGE_FIGHT_JSON` | MITRE FiGHT JSON export; knowledge is disabled without it |
+| `MOBIBRIDGE_SEMANTIC_SEARCH` | `true` to rank with sentence-transformers (extra `semantic`) |
+| `MOBIBRIDGE_AUDIT_LOG` | JSON-lines audit file (memory only if unset) |
+| `MOBIBRIDGE_SIM_DATA_DIR` | Your own sample data instead of the bundled set |
+
+Or build a `BridgeConfig` in code.
+
+## Development
+
+```bash
+pytest                      # contract tests run every adapter through the same checks
+ruff check . && ruff format --check .
+```
+
+Adding an environment means writing an adapter for one of the protocols in
+`mobibridge/ports.py` and adding it to the contract tests in `tests/test_adapters.py`.
+
+## Roadmap
+
+1. **O-RAN SC adapters**: SDL read directly from the dbaas Redis service and pod
+   status from the Kubernetes API, replacing `kubectl exec ... sdlcli` and
+   `kubectl get pods | grep`; xApp build/deploy as jobs with logs.
+2. **5GNAPP backend** on MobiBridge, with a background collector serving cached
+   network data to the dashboard, and an approvals view in the UI.
+3. **MobiLLM** tools generated from the catalog, replacing `MobiLLM/tools/*_apis.py`.
+4. **OCUDU** RAN adapter (see 5GSEC/ocudu-config) and per-adapter allowlists of
+   tunable parameters.
+5. Optional: run MobiBridge as its own service (REST + MCP) when the apps and the
+   environments run on different hosts.
+
+## License
+
+Apache 2.0
