@@ -35,6 +35,7 @@ def parse_service_line(line: str, catalog: list[XAppSpec]) -> ServiceStatus:
     return ServiceStatus(
         name=name,
         state=POD_STATES.get(status.strip(), XAppState.UNKNOWN),
+        reason=status.strip() or None,
         pod=pod or None,
         ready=ready.strip() or None,
         restarts=int(restarts) if restarts.strip().isdigit() else None,
@@ -79,6 +80,7 @@ class SimXAppManager:
         self._services[spec.display_name] = ServiceStatus(
             name=spec.display_name,
             state=XAppState.RUNNING,
+            reason="Running",
             pod=f"ricxapp-{spec.pod_prefix}-sim",
             ready="1/1",
             restarts=0,

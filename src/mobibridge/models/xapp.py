@@ -30,6 +30,9 @@ class ServiceStatus(BaseModel):
 
     name: str = Field(description="Display name")
     state: XAppState
+    reason: str | None = Field(
+        default=None, description='Status as `kubectl get pods` shows it, e.g. "CrashLoopBackOff"'
+    )
     pod: str | None = None
     ready: str | None = Field(default=None, description='Ready containers, e.g. "1/1"')
     restarts: int | None = None

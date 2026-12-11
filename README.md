@@ -32,7 +32,7 @@ change when the environment does.
 | Capability | What it does | Adapters |
 | --- | --- | --- |
 | `TelemetryStore` | UE/BS MobiFlow records and xApp security events | `sim` ✅, `osc` (SDL via Redis) 🚧 |
-| `XAppManager` | xApp catalog, pod status, build / deploy / undeploy | `sim` ✅, `osc` (Kubernetes) 🚧 |
+| `XAppManager` | xApp catalog, pod status, build / deploy / undeploy | `sim` ✅, `osc` (Kubernetes + Docker APIs): status ✅, build / deploy 🚧 |
 | `RanController` | read, validate, apply and roll back config; restart; health | `sim` ✅, `oai` ✅, `ocudu` 🚧 |
 | `ThreatKnowledge` | MITRE FiGHT techniques: lookup and search | `mitre` ✅ (keyword; semantic with the `semantic` extra) |
 
@@ -102,8 +102,41 @@ made from a stale read is rejected instead of overwriting someone else's edit.
 | `MOBIBRIDGE_SEMANTIC_SEARCH` | `true` to rank with sentence-transformers (extra `semantic`) |
 | `MOBIBRIDGE_AUDIT_LOG` | JSON-lines audit file (memory only if unset) |
 | `MOBIBRIDGE_SIM_DATA_DIR` | Your own sample data instead of the bundled set |
+| `MOBIBRIDGE_KUBECONFIG` | kubeconfig for the `osc` profile (see below) |
+| `MOBIBRIDGE_DOCKER_HOST` | Docker daemon for host containers, e.g. `ssh://user@ran-host` (see below) |
 
 Or build a `BridgeConfig` in code.
+
+### O-RAN SC cluster access
+
+The `osc` profile reads pod status from the Kubernetes API with the `kubernetes`
+package (`pip install "mobibridge[osc]"`); no `kubectl` binary or shell is involved.
+Pods are found by their `app` label: `app=ricplt-e2mgr` for the E2 manager and
+`app=<namespace>-<chart name>` for xApps, e.g. `app=ricxapp-mobiexpert-xapp`. Add
+platform services to report with `OscSettings.platform_services`.
+
+Credentials, first match wins:
+
+1. `MOBIBRIDGE_KUBECONFIG`, which must be readable;
+2. the pod's service account, when MobiBridge runs inside the cluster;
+3. the first readable file in `$KUBECONFIG`, then `~/.kube/config`.
+
+Unreadable `$KUBECONFIG` entries are skipped with a warning. This covers machines
+where a system-wide `KUBECONFIG=/root/.kube/config` is set but other users have
+their own working `~/.kube/config`.
+
+Reading status needs only `get` and `list` on pods in `ricplt` and `ricxapp`; a
+read-only service account is safer than the cluster-admin kubeconfig.
+
+Services that run as Docker containers outside the cluster, such as the MobiFlow
+Agent next to the gNB, are read from the Docker Engine API (`docker` package):
+`OscSettings.host_containers` maps display names to container names (default
+`{"MobiFlow Agent": "mobiflow-agent"}`). A name also matches numbered instances
+such as `mobiflow-agent-0`; when several exist, a running one is reported, else the
+newest. The daemon is `MOBIBRIDGE_DOCKER_HOST`,
+else `$DOCKER_HOST`, else the local socket, which needs the `docker` group. This
+check is independent of Kubernetes: if Docker cannot be reached, these services are
+reported as `Unreachable` (logged once per new error) and cluster services still show.
 
 ## Development
 
@@ -117,9 +150,9 @@ Adding an environment means writing an adapter for one of the protocols in
 
 ## Roadmap
 
-1. **O-RAN SC adapters**: SDL read directly from the dbaas Redis service and pod
-   status from the Kubernetes API, replacing `kubectl exec ... sdlcli` and
-   `kubectl get pods | grep`; xApp build/deploy as jobs with logs.
+1. **O-RAN SC adapters**: pod status from the Kubernetes API (done); SDL read
+   directly from the dbaas Redis service, replacing `kubectl exec ... sdlcli`;
+   xApp build/deploy as jobs with logs.
 2. **5GNAPP backend** on MobiBridge, with a background collector serving cached
    network data to the dashboard, and an approvals view in the UI.
 3. **MobiLLM** tools generated from the catalog, replacing `MobiLLM/tools/*_apis.py`.

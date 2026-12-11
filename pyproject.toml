@@ -17,12 +17,12 @@ dependencies = ["pydantic>=2.5"]
 
 [project.optional-dependencies]
 # O-RAN SC near-RT RIC: SDL (Redis) and Kubernetes access.
-osc = ["redis>=5", "kubernetes>=29"]
+osc = ["redis>=5", "kubernetes>=29", "docker>=7"]
 # Semantic search over MITRE FiGHT (keyword search works without it).
 semantic = ["sentence-transformers>=2.2", "numpy>=1.24"]
 # LangChain tools for MobiLLM.
 langchain = ["langchain-core>=0.3"]
-dev = ["pytest>=8", "ruff>=0.6", "langchain-core>=0.3"]
+dev = ["pytest>=8", "ruff>=0.6", "langchain-core>=0.3", "kubernetes>=29", "docker>=7"]
 
 [project.urls]
 Repository = "https://github.com/5GSEC/MobiBridge"

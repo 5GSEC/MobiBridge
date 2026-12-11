@@ -8,6 +8,7 @@ Build it in code, or from environment variables with `BridgeConfig.from_env()`:
     MOBIBRIDGE_KNOWLEDGE = mitre | none
     MOBIBRIDGE_OAI_CONFIG_PATH, MOBIBRIDGE_OAI_RESTART (";"-separated commands)
     MOBIBRIDGE_XAPP_ROOT, MOBIBRIDGE_FIGHT_JSON, MOBIBRIDGE_AUDIT_LOG
+    MOBIBRIDGE_KUBECONFIG, MOBIBRIDGE_DOCKER_HOST (cluster and Docker access, osc profile)
 
 For compatibility with the 5GNAPP / MobiLLM setup, SIMULATION_MODE=false switches
 telemetry and xApps to "osc", and XAPP_ROOT_PATH / OAI_RAN_CU_CONFIG_PATH are
@@ -32,7 +33,22 @@ class OscSettings(BaseModel):
     sdl_port: int = 6379
     platform_namespace: str = "ricplt"
     xapp_namespace: str = "ricxapp"
-    kubeconfig: Path | None = None
+    kubeconfig: Path | None = Field(
+        default=None,
+        description="Defaults to in-cluster credentials, then $KUBECONFIG, then ~/.kube/config",
+    )
+    platform_services: dict[str, str] = Field(
+        default_factory=lambda: {"E2 Manager": "ricplt-e2mgr"},
+        description="Display name -> `app` label of RIC platform pods to report",
+    )
+    host_containers: dict[str, str] = Field(
+        default_factory=lambda: {"MobiFlow Agent": "mobiflow-agent"},
+        description="Display name -> Docker container name of services outside the cluster",
+    )
+    docker_host: str | None = Field(
+        default=None, description="Docker daemon URL; defaults to $DOCKER_HOST or the local socket"
+    )
+    request_timeout_s: float = 10
 
 
 class OaiSettings(BaseModel):
@@ -95,6 +111,13 @@ class BridgeConfig(BaseModel):
             data["audit_log"] = audit
         if sim_dir := get("SIM_DATA_DIR"):
             data["sim_data_dir"] = sim_dir
+
+        osc: dict = {}
+        if kubeconfig := get("KUBECONFIG"):
+            osc["kubeconfig"] = kubeconfig
+        if docker_host := get("DOCKER_HOST"):
+            osc["docker_host"] = docker_host
+        data["osc"] = osc
 
         oai: dict = {}
         if path := get("OAI_CONFIG_PATH", "OAI_RAN_CU_CONFIG_PATH"):
