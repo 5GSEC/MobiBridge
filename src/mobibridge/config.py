@@ -9,6 +9,7 @@ Build it in code, or from environment variables with `BridgeConfig.from_env()`:
     MOBIBRIDGE_OAI_CONFIG_PATH, MOBIBRIDGE_OAI_RESTART (";"-separated commands)
     MOBIBRIDGE_XAPP_ROOT, MOBIBRIDGE_FIGHT_JSON, MOBIBRIDGE_AUDIT_LOG
     MOBIBRIDGE_KUBECONFIG, MOBIBRIDGE_DOCKER_HOST (cluster and Docker access, osc profile)
+    MOBIBRIDGE_SDL_HOST ("host" or "host:port"; SDL address, osc profile)
 
 For compatibility with the 5GNAPP / MobiLLM setup, SIMULATION_MODE=false switches
 telemetry and xApps to "osc", and XAPP_ROOT_PATH / OAI_RAN_CU_CONFIG_PATH are
@@ -29,8 +30,16 @@ from pydantic import BaseModel, Field
 class OscSettings(BaseModel):
     """O-RAN SC near-RT RIC."""
 
-    sdl_host: str = "service-ricplt-dbaas-tcp.ricplt"
+    sdl_host: str | None = Field(
+        default=None,
+        description="SDL (dbaas Redis) host. Unset: the cluster DNS name inside the cluster, "
+        "else the pod behind `sdl_service`, found through the Kubernetes API",
+    )
     sdl_port: int = 6379
+    sdl_service: str = "service-ricplt-dbaas-tcp"
+    cp_namespace: str = Field(
+        default="E2SM-CP", description="SDL namespace of control-plane telemetry"
+    )
     platform_namespace: str = "ricplt"
     xapp_namespace: str = "ricxapp"
     kubeconfig: Path | None = Field(
@@ -117,6 +126,12 @@ class BridgeConfig(BaseModel):
             osc["kubeconfig"] = kubeconfig
         if docker_host := get("DOCKER_HOST"):
             osc["docker_host"] = docker_host
+        if sdl := get("SDL_HOST"):
+            host, sep, port = sdl.rpartition(":")
+            if sep and port.isdigit():
+                osc["sdl_host"], osc["sdl_port"] = host, int(port)
+            else:
+                osc["sdl_host"] = sdl
         data["osc"] = osc
 
         oai: dict = {}

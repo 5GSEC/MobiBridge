@@ -32,6 +32,7 @@ change when the environment does.
 | Capability | What it does | Adapters |
 | --- | --- | --- |
 | `TelemetryStore` | UE/BS MobiFlow records and xApp security events | `sim` ✅, `osc` (SDL via Redis) 🚧 |
+| `ControlPlaneStore` | E2SM-CP control-plane telemetry: E2 nodes, event streams, UE contexts | `osc` (SDL via Redis) ✅; none in `sim` yet |
 | `XAppManager` | xApp catalog, pod status, build / deploy / undeploy | `sim` ✅, `osc` (Kubernetes + Docker APIs): status ✅, build / deploy 🚧 |
 | `RanController` | read, validate, apply and roll back config; restart; health | `sim` ✅, `oai` ✅, `ocudu` 🚧 |
 | `ThreatKnowledge` | MITRE FiGHT techniques: lookup and search | `mitre` ✅ (keyword; semantic with the `semantic` extra) |
@@ -103,6 +104,7 @@ made from a stale read is rejected instead of overwriting someone else's edit.
 | `MOBIBRIDGE_AUDIT_LOG` | JSON-lines audit file (memory only if unset) |
 | `MOBIBRIDGE_SIM_DATA_DIR` | Your own sample data instead of the bundled set |
 | `MOBIBRIDGE_KUBECONFIG` | kubeconfig for the `osc` profile (see below) |
+| `MOBIBRIDGE_SDL_HOST` | SDL (dbaas Redis) as `host` or `host:port`; found automatically if unset (see below) |
 | `MOBIBRIDGE_DOCKER_HOST` | Docker daemon for host containers, e.g. `ssh://user@ran-host` (see below) |
 
 Or build a `BridgeConfig` in code.
@@ -138,6 +140,29 @@ else `$DOCKER_HOST`, else the local socket, which needs the `docker` group. This
 check is independent of Kubernetes: if Docker cannot be reached, these services are
 reported as `Unreachable` (logged once per new error) and cluster services still show.
 
+### SDL (control-plane telemetry)
+
+`ControlPlaneStore` reads the SDL namespace `E2SM-CP` straight from the dbaas
+Redis with `redis-py`, using only read commands (GET, MGET, SMEMBERS, SCAN). SDL
+keys are stored as `{E2SM-CP},<key>`. A page of events costs one round trip for
+the stream and one `MGET`, instead of a `kubectl exec ... sdlcli` per key.
+
+The address, first match wins:
+
+1. `MOBIBRIDGE_SDL_HOST`;
+2. inside the cluster, the service name `service-ricplt-dbaas-tcp.ricplt`;
+3. outside it, the ready pod behind that service, from the Kubernetes API. The
+   service is headless, so the pod IP is used; it is reachable from the cluster's
+   nodes. This needs `get` on endpoints in `ricplt`. After a connection error the
+   address is looked up again, so a restarted dbaas pod is found.
+
+`Bridge.cp_events(node, after=None, limit=500)` pages through a node's events:
+without `after` it returns the newest ones; with the last index the caller has,
+the ones after it (`more` says whether to ask again). `missed` counts events
+deleted before they were read, and `reset` says the stream restarted (for
+example, SDL was cleared). Base stations are the gNB-DU / gNB-CU pairs of the F1
+link, keyed by their IP addresses, with the DU ID and names from F1 Setup.
+
 ## Development
 
 ```bash
@@ -150,9 +175,10 @@ Adding an environment means writing an adapter for one of the protocols in
 
 ## Roadmap
 
-1. **O-RAN SC adapters**: pod status from the Kubernetes API (done); SDL read
-   directly from the dbaas Redis service, replacing `kubectl exec ... sdlcli`;
-   xApp build/deploy as jobs with logs.
+1. **O-RAN SC adapters**: pod status from the Kubernetes API (done); E2SM-CP
+   control-plane telemetry read directly from the dbaas Redis service (done); the
+   legacy MobiFlow namespaces and xApp events on the same reader; xApp
+   build/deploy as jobs with logs.
 2. **5GNAPP backend** on MobiBridge, with a background collector serving cached
    network data to the dashboard, and an approvals view in the UI.
 3. **MobiLLM** tools generated from the catalog, replacing `MobiLLM/tools/*_apis.py`.

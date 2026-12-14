@@ -15,12 +15,16 @@ from .models import (
     ActionResult,
     BSFlow,
     ConfigCheck,
+    CpEvent,
+    CpNode,
+    CpStream,
     Event,
     RanConfig,
     RanHealth,
     ScoredTechnique,
     ServiceStatus,
     Technique,
+    UeContext,
     UEFlow,
     XAppSpec,
 )
@@ -39,6 +43,23 @@ class TelemetryStore(Protocol):
     def events(self) -> list[Event]:
         """Events from all detection xApps (the `active` flag is set by the caller)."""
         ...
+
+
+@runtime_checkable
+class ControlPlaneStore(Protocol):
+    """Read-only E2SM-CP control-plane telemetry (O-RAN SC: the SDL namespace `E2SM-CP`)."""
+
+    def nodes(self) -> list[CpNode]:
+        """E2 nodes with a control-plane subscription."""
+        ...
+
+    def stream(self, me_id: str) -> CpStream | None: ...
+
+    def events(self, me_id: str, first: int, last: int) -> list[CpEvent]:
+        """Events with index first..last, oldest first. Deleted ones are skipped."""
+        ...
+
+    def ue_contexts(self, me_id: str) -> list[UeContext]: ...
 
 
 @runtime_checkable
