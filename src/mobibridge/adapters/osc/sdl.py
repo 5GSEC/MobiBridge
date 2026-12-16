@@ -1,7 +1,7 @@
 """SDL read directly from the dbaas Redis service, instead of `kubectl exec ... sdlcli`.
 
 SDL stores a key of namespace `ns` as the Redis key "{ns},key". Values written by
-the E2SM-CP xApp are JSON strings; sets are Redis sets. Only read commands are
+the E2SM-CP and E2SM-KPM xApps are JSON strings; sets are Redis sets. Only read commands are
 used (GET, MGET, SMEMBERS, SCAN).
 """
 
@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ...config import OscSettings
-from ...models import CpEvent, CpNode, CpStream, UeContext
+from ...models import CpEvent, CpNode, CpStream, KpmNode, KpmRecord, UeContext
 from ...ports import NotConfiguredError
 from .kube import core_api, describe_error
 
@@ -166,6 +166,41 @@ class OscControlPlaneStore:
         return sorted(ues, key=lambda u: (u.first_idx is None, u.first_idx or 0, u.ran_ue_id))
 
 
+class OscKpmStore:
+    """E2SM-KPM measurements from the SDL namespace written by the KPM xApp."""
+
+    def __init__(self, settings: OscSettings, client: Any = None, api: Any = None):
+        self.sdl = SdlReader(settings, settings.kpm_namespace, client=client, api=api)
+
+    def nodes(self) -> list[KpmNode]:
+        names = self.sdl.members("nodes")
+        if not names:  # no node set: every node has a record index
+            names = {k.removeprefix("recs:") for k in self.sdl.scan("recs:*")}
+        ordered = sorted(names)
+        raws = self.sdl.get_json_many([f"node:{n}" for n in ordered])
+        return [KpmNode.from_sdl(n, raw) for n, raw in zip(ordered, raws, strict=True)]
+
+    def node(self, me_id: str) -> KpmNode | None:
+        raw = self.sdl.get_json(f"node:{me_id}")
+        return None if raw is None else KpmNode.from_sdl(me_id, raw)
+
+    def latest(self, me_id: str) -> KpmRecord | None:
+        raw = self.sdl.get_json(f"latest:{me_id}")
+        return None if raw is None else _model(KpmRecord, raw, f"latest:{me_id}")
+
+    def record_times(self, me_id: str) -> list[int]:
+        members = self.sdl.members(f"recs:{me_id}")
+        return sorted(int(m) for m in members if m.lstrip("-").isdigit())
+
+    def records(self, me_id: str, times: list[int]) -> list[KpmRecord]:
+        keys = [record_key(me_id, t) for t in sorted(times)]
+        return _models(KpmRecord, keys, self.sdl.get_json_many(keys))
+
+
+def record_key(me_id: str, start_ms: int) -> str:
+    return f"rec:{me_id}:{start_ms}"
+
+
 def event_key(me_id: str, index: int) -> str:
     return f"ev:{me_id}:{index:010d}"
 
@@ -184,7 +219,7 @@ def _model(cls, raw: Any, key: str):
     try:
         return cls.model_validate(raw)
     except ValueError as e:
-        raise SdlError(f"{key} does not match the E2SM-CP format: {e}") from e
+        raise SdlError(f"{key} does not match the expected format: {e}") from e
 
 
 def _models(cls, keys: Iterable[str], raws: Iterable[Any]) -> list:
@@ -195,7 +230,7 @@ def _models(cls, keys: Iterable[str], raws: Iterable[Any]) -> list:
         try:
             out.append(cls.model_validate(raw))
         except ValueError as e:
-            log.warning("skipping %s: does not match the E2SM-CP format: %s", key, e)
+            log.warning("skipping %s: does not match the expected format: %s", key, e)
     return out
 
 

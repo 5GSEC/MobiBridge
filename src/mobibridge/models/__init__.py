@@ -14,6 +14,7 @@ from .control_plane import (
 )
 from .events import Event
 from .knowledge import ScoredTechnique, Technique
+from .kpm import KpmNode, KpmNodeOverview, KpmRecord, KpmSeries
 from .mobiflow import BSFlow, RecordError, UEFlow, describe_model
 from .network import UE, Cell, Network, build_network
 from .ran import ConfigCheck, RanConfig, RanHealth, config_version
@@ -35,6 +36,10 @@ __all__ = [
     "CpStream",
     "DEFAULT_XAPPS",
     "Event",
+    "KpmNode",
+    "KpmNodeOverview",
+    "KpmRecord",
+    "KpmSeries",
     "Network",
     "RanConfig",
     "RanHealth",

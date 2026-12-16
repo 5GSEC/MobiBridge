@@ -19,6 +19,8 @@ from .models import (
     CpNode,
     CpStream,
     Event,
+    KpmNode,
+    KpmRecord,
     RanConfig,
     RanHealth,
     ScoredTechnique,
@@ -60,6 +62,27 @@ class ControlPlaneStore(Protocol):
         ...
 
     def ue_contexts(self, me_id: str) -> list[UeContext]: ...
+
+
+@runtime_checkable
+class KpmStore(Protocol):
+    """Read-only E2SM-KPM measurements (O-RAN SC: the SDL namespace `E2SM-KPM`)."""
+
+    def nodes(self) -> list[KpmNode]:
+        """E2 nodes with a KPM subscription."""
+        ...
+
+    def node(self, me_id: str) -> KpmNode | None: ...
+
+    def latest(self, me_id: str) -> KpmRecord | None: ...
+
+    def record_times(self, me_id: str) -> list[int]:
+        """Start times (ms) of the records kept, oldest first."""
+        ...
+
+    def records(self, me_id: str, times: list[int]) -> list[KpmRecord]:
+        """The records that start at these times, oldest first. Deleted ones are skipped."""
+        ...
 
 
 @runtime_checkable

@@ -33,6 +33,7 @@ change when the environment does.
 | --- | --- | --- |
 | `TelemetryStore` | UE/BS MobiFlow records and xApp security events | `sim` ✅, `osc` (SDL via Redis) 🚧 |
 | `ControlPlaneStore` | E2SM-CP control-plane telemetry: E2 nodes, event streams, UE contexts | `osc` (SDL via Redis) ✅; none in `sim` yet |
+| `KpmStore` | E2SM-KPM measurements: E2 nodes, subscriptions, records per granularity period | `osc` (SDL via Redis) ✅; none in `sim` yet |
 | `XAppManager` | xApp catalog, pod status, build / deploy / undeploy | `sim` ✅, `osc` (Kubernetes + Docker APIs): status ✅, build / deploy 🚧 |
 | `RanController` | read, validate, apply and roll back config; restart; health | `sim` ✅, `oai` ✅, `ocudu` 🚧 |
 | `ThreatKnowledge` | MITRE FiGHT techniques: lookup and search | `mitre` ✅ (keyword; semantic with the `semantic` extra) |
@@ -140,7 +141,7 @@ else `$DOCKER_HOST`, else the local socket, which needs the `docker` group. This
 check is independent of Kubernetes: if Docker cannot be reached, these services are
 reported as `Unreachable` (logged once per new error) and cluster services still show.
 
-### SDL (control-plane telemetry)
+### SDL (control-plane and KPM telemetry)
 
 `ControlPlaneStore` reads the SDL namespace `E2SM-CP` straight from the dbaas
 Redis with `redis-py`, using only read commands (GET, MGET, SMEMBERS, SCAN). SDL
@@ -163,6 +164,13 @@ deleted before they were read, and `reset` says the stream restarted (for
 example, SDL was cleared). Base stations are the gNB-DU / gNB-CU pairs of the F1
 link, keyed by their IP addresses, with the DU ID and names from F1 Setup.
 
+`KpmStore` reads `E2SM-KPM` the same way. `Bridge.kpm_series(node, window_ms=None,
+after_ms=None)` returns a node's records in a window that ends at its newest
+record, not at the current time, so a node that stopped reporting still shows its
+last measurements. The window defaults to ten reporting periods and is at most
+1800 granularity periods. With `after_ms` (the newest record the caller has), only
+newer records are read; `reset` says the records were cleared.
+
 ## Development
 
 ```bash
@@ -176,7 +184,8 @@ Adding an environment means writing an adapter for one of the protocols in
 ## Roadmap
 
 1. **O-RAN SC adapters**: pod status from the Kubernetes API (done); E2SM-CP
-   control-plane telemetry read directly from the dbaas Redis service (done); the
+   control-plane telemetry and E2SM-KPM measurements read directly from the dbaas
+   Redis service (done); the
    legacy MobiFlow namespaces and xApp events on the same reader; xApp
    build/deploy as jobs with logs.
 2. **5GNAPP backend** on MobiBridge, with a background collector serving cached

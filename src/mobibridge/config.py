@@ -40,6 +40,7 @@ class OscSettings(BaseModel):
     cp_namespace: str = Field(
         default="E2SM-CP", description="SDL namespace of control-plane telemetry"
     )
+    kpm_namespace: str = Field(default="E2SM-KPM", description="SDL namespace of KPM measurements")
     platform_namespace: str = "ricplt"
     xapp_namespace: str = "ricxapp"
     kubeconfig: Path | None = Field(

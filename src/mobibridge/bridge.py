@@ -4,7 +4,8 @@ runs operations with the safety rules applied."""
 from __future__ import annotations
 
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
+from itertools import pairwise
 from typing import Any
 
 from pydantic_core import to_jsonable_python
@@ -16,6 +17,9 @@ from .models import (
     CpEventPage,
     CpNodeOverview,
     Event,
+    KpmNode,
+    KpmNodeOverview,
+    KpmSeries,
     Network,
     base_stations,
     build_network,
@@ -23,6 +27,7 @@ from .models import (
 from .ops import REGISTRY, Operation
 from .ports import (
     ControlPlaneStore,
+    KpmStore,
     NotConfiguredError,
     RanController,
     TelemetryStore,
@@ -33,6 +38,9 @@ from .safety import ApprovalRequired, ApprovalStore, AuditLog, Risk
 
 CP_PAGE_DEFAULT = 500
 CP_PAGE_MAX = 2000
+KPM_WINDOW_REPORTS = 10  # default window: this many reporting periods
+KPM_MAX_POINTS = 1800  # largest window, in granularity periods
+KPM_GRANULARITY_DEFAULT_MS = 1000
 
 
 class Bridge:
@@ -44,6 +52,7 @@ class Bridge:
         ran: RanController | None = None,
         knowledge: ThreatKnowledge | None = None,
         control_plane: ControlPlaneStore | None = None,
+        kpm: KpmStore | None = None,
         audit: AuditLog | None = None,
         approvals: ApprovalStore | None = None,
     ):
@@ -52,6 +61,7 @@ class Bridge:
         self._ran = ran
         self._knowledge = knowledge
         self._control_plane = control_plane
+        self._kpm = kpm
         self.audit = audit or AuditLog()
         self.approvals = approvals or ApprovalStore()
         self._locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -70,11 +80,13 @@ class Bridge:
 
             telemetry: TelemetryStore = SimTelemetryStore(cfg.sim_data_dir)
             control_plane: ControlPlaneStore | None = None  # no sample data yet
+            kpm: KpmStore | None = None
         else:
-            from .adapters.osc import OscControlPlaneStore, OscTelemetryStore
+            from .adapters.osc import OscControlPlaneStore, OscKpmStore, OscTelemetryStore
 
             telemetry = OscTelemetryStore(cfg.osc)
             control_plane = OscControlPlaneStore(cfg.osc)
+            kpm = OscKpmStore(cfg.osc)
 
         if cfg.xapps == "sim":
             from .adapters.sim import SimXAppManager
@@ -122,6 +134,7 @@ class Bridge:
             ran=ran,
             knowledge=knowledge,
             control_plane=control_plane,
+            kpm=kpm,
             audit=AuditLog(cfg.audit_log),
         )
 
@@ -204,6 +217,65 @@ class Bridge:
             reset=reset,
         )
 
+    # ---------------------------------------------------------- KPM telemetry
+
+    @property
+    def kpm(self) -> KpmStore:
+        if self._kpm is None:
+            raise NotConfiguredError("KPM telemetry is not available in simulation mode")
+        return self._kpm
+
+    def kpm_overview(self) -> list[KpmNodeOverview]:
+        """Every E2 node with a KPM subscription and its newest record."""
+        kpm = self.kpm
+        return [KpmNodeOverview(node=n, latest=kpm.latest(n.me_id)) for n in kpm.nodes()]
+
+    def kpm_series(
+        self, node: str, window_ms: int | None = None, after_ms: int | None = None
+    ) -> KpmSeries:
+        """One node's records in a window that ends at its newest record, oldest first.
+
+        The window ends at the newest record, not at the current time, so a node
+        that stopped reporting still shows its last measurements. It defaults to
+        ten reporting periods and is at most `KPM_MAX_POINTS` granularity periods.
+        With `after_ms` (the start of the newest record the caller has), only
+        newer records are returned; if `after_ms` is past the newest record, the
+        records were cleared and the whole window is returned with `reset` set.
+        """
+        kpm = self.kpm
+        info = kpm.node(node)
+        times = kpm.record_times(node)
+        if info is None and not times:
+            raise LookupError(f"no KPM records for E2 node {node!r}")
+        info = info or KpmNode(me_id=node)
+        granularity = info.granularity_ms or _common_step(times) or KPM_GRANULARITY_DEFAULT_MS
+        if window_ms is None:
+            window_ms = KPM_WINDOW_REPORTS * (info.reporting_period_ms or granularity * 5)
+        window_ms = max(granularity, min(window_ms, granularity * KPM_MAX_POINTS))
+
+        newest = times[-1] if times else None
+        reset = after_ms is not None and (newest is None or after_ms > newest)
+        records = []
+        if newest is not None:
+            low = newest - window_ms  # records that start after this are in the window
+            if after_ms is not None and not reset:
+                low = max(low, after_ms)
+            records = kpm.records(node, [t for t in times if t > low])
+
+        measurements = list(info.measurements)
+        for r in records:
+            measurements += [m for m in r.values if m not in measurements]
+        return KpmSeries(
+            node=node,
+            granularity_ms=granularity,
+            reporting_period_ms=info.reporting_period_ms,
+            measurements=measurements,
+            window_ms=window_ms,
+            newest_ms=newest,
+            records=records,
+            reset=reset,
+        )
+
     # -------------------------------------------------------------- operations
 
     @staticmethod
@@ -268,3 +340,9 @@ class Bridge:
             approved_by=approval.decided_by if approval else None,
         )
         return result
+
+
+def _common_step(times: list[int]) -> int | None:
+    """The most common gap between record start times."""
+    steps = Counter(b - a for a, b in pairwise(times) if b > a)
+    return steps.most_common(1)[0][0] if steps else None
