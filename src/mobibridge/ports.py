@@ -52,7 +52,8 @@ class ControlPlaneStore(Protocol):
     """Read-only E2SM-CP control-plane telemetry (O-RAN SC: the SDL namespace `E2SM-CP`)."""
 
     def nodes(self) -> list[CpNode]:
-        """E2 nodes with a control-plane subscription."""
+        """E2 nodes with a control-plane subscription, then those that only left data
+        behind (their `status` is None)."""
         ...
 
     def stream(self, me_id: str) -> CpStream | None: ...
@@ -63,13 +64,18 @@ class ControlPlaneStore(Protocol):
 
     def ue_contexts(self, me_id: str) -> list[UeContext]: ...
 
+    def ue_events(self, me_id: str, ran_ue_id: str, limit: int) -> list[CpEvent]:
+        """The first `limit` events of one UE, oldest first. Deleted ones are skipped."""
+        ...
+
 
 @runtime_checkable
 class KpmStore(Protocol):
     """Read-only E2SM-KPM measurements (O-RAN SC: the SDL namespace `E2SM-KPM`)."""
 
     def nodes(self) -> list[KpmNode]:
-        """E2 nodes with a KPM subscription."""
+        """E2 nodes with a KPM subscription, then those that only left records behind
+        (their `status` is None)."""
         ...
 
     def node(self, me_id: str) -> KpmNode | None: ...

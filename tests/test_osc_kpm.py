@@ -123,6 +123,26 @@ def test_overview(bridge):
     assert entry.latest.start_ms == NEWEST
 
 
+def test_inactive_nodes_stay_listed_after_active_ones(fake, bridge):
+    fake.sets[f"{NS}nodes"] = {"gnb_999_099_0001"}
+    fake.strings[f"{NS}node:gnb_999_099_0001"] = fake.strings.pop(f"{NS}node:{NODE}").replace(
+        NODE, "gnb_999_099_0001"
+    )
+    active, inactive = bridge.kpm_overview()
+    assert (active.node.me_id, active.node.status) == ("gnb_999_099_0001", "active")
+    assert (inactive.node.me_id, inactive.node.status) == (NODE, None)
+    assert inactive.node.granularity_ms == STEP
+    assert inactive.node.measurements == MEASUREMENTS
+    assert len(bridge.kpm_series(NODE).records) == 40
+
+
+def test_a_poll_of_an_inactive_node_still_lists_its_measurements(fake, bridge):
+    del fake.strings[f"{NS}node:{NODE}"]
+    series = bridge.kpm_series(NODE, after_ms=NEWEST)
+    assert series.records == []
+    assert series.measurements == MEASUREMENTS
+
+
 def test_default_window_is_ten_reporting_periods(bridge):
     series = bridge.kpm_series(NODE)
     assert series.window_ms == 100_000

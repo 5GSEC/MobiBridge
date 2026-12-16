@@ -142,12 +142,17 @@ class OscControlPlaneStore:
         self.sdl = SdlReader(settings, settings.cp_namespace, client=client, api=api)
 
     def nodes(self) -> list[CpNode]:
+        # The xApp removes a node (set member and record) when it disconnects, but
+        # its stream and UE contexts stay.
         names = self.sdl.members("nodes")
-        if not names:  # older xApps keep no node set; every node has a stream
-            names = {k.removeprefix("stream:") for k in self.sdl.scan("stream:*")}
+        for key in self.sdl.scan("[su]*:*"):  # not the events, of which there are many
+            kind, _, name = key.partition(":")
+            if kind in ("stream", "ues"):
+                names.add(name)
         ordered = sorted(names)
         raws = self.sdl.get_json_many([f"node:{n}" for n in ordered])
-        return [CpNode.from_sdl(n, raw) for n, raw in zip(ordered, raws, strict=True)]
+        nodes = [CpNode.from_sdl(n, raw) for n, raw in zip(ordered, raws, strict=True)]
+        return sorted(nodes, key=lambda n: n.status is None)
 
     def stream(self, me_id: str) -> CpStream | None:
         raw = self.sdl.get_json(f"stream:{me_id}")
@@ -165,6 +170,12 @@ class OscControlPlaneStore:
         ues = _models(UeContext, keys, self.sdl.get_json_many(keys))
         return sorted(ues, key=lambda u: (u.first_idx is None, u.first_idx or 0, u.ran_ue_id))
 
+    def ue_events(self, me_id: str, ran_ue_id: str, limit: int) -> list[CpEvent]:
+        members = self.sdl.members(f"ue_ev:{me_id}:{ran_ue_id}")
+        indexes = sorted(int(m) for m in members if m.isdigit())[:limit]
+        keys = [event_key(me_id, i) for i in indexes]
+        return _models(CpEvent, keys, self.sdl.get_json_many(keys))
+
 
 class OscKpmStore:
     """E2SM-KPM measurements from the SDL namespace written by the KPM xApp."""
@@ -173,12 +184,14 @@ class OscKpmStore:
         self.sdl = SdlReader(settings, settings.kpm_namespace, client=client, api=api)
 
     def nodes(self) -> list[KpmNode]:
+        # The xApp removes a node (set member and record) when it disconnects, but
+        # its measurement records stay.
         names = self.sdl.members("nodes")
-        if not names:  # no node set: every node has a record index
-            names = {k.removeprefix("recs:") for k in self.sdl.scan("recs:*")}
+        names |= {k.removeprefix("recs:") for k in self.sdl.scan("recs:*")}
         ordered = sorted(names)
         raws = self.sdl.get_json_many([f"node:{n}" for n in ordered])
-        return [KpmNode.from_sdl(n, raw) for n, raw in zip(ordered, raws, strict=True)]
+        nodes = [KpmNode.from_sdl(n, raw) for n, raw in zip(ordered, raws, strict=True)]
+        return sorted(nodes, key=lambda n: n.status is None)
 
     def node(self, me_id: str) -> KpmNode | None:
         raw = self.sdl.get_json(f"node:{me_id}")

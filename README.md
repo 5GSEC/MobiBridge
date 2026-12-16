@@ -164,6 +164,13 @@ deleted before they were read, and `reset` says the stream restarted (for
 example, SDL was cleared). Base stations are the gNB-DU / gNB-CU pairs of the F1
 link, keyed by their IP addresses, with the DU ID and names from F1 Setup.
 
+`Bridge.ran_overview()` is the dashboard's view of the same data: base stations (one
+per E2 node) with their UEs. A base station is active while its node record exists
+with an `active` subscription. A UE is `connected` until F1AP releases it, and
+`unknown` if its base station is no longer active (`idle` is reserved). Its identity
+comes from its registration request. In simulation mode the view is built from the
+legacy MobiFlow sample data.
+
 `KpmStore` reads `E2SM-KPM` the same way. `Bridge.kpm_series(node, window_ms=None,
 after_ms=None)` returns a node's records in a window that ends at its newest
 record, not at the current time, so a node that stopped reporting still shows its

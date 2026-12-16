@@ -21,8 +21,14 @@ from .models import (
     KpmNodeOverview,
     KpmSeries,
     Network,
+    RanBaseStation,
+    UeContext,
+    UeIdentity,
+    base_station_view,
     base_stations,
     build_network,
+    from_network,
+    identity_from_events,
 )
 from .ops import REGISTRY, Operation
 from .ports import (
@@ -38,6 +44,7 @@ from .safety import ApprovalRequired, ApprovalStore, AuditLog, Risk
 
 CP_PAGE_DEFAULT = 500
 CP_PAGE_MAX = 2000
+IDENTITY_EVENTS = 20  # a UE registers within its first events
 KPM_WINDOW_REPORTS = 10  # default window: this many reporting periods
 KPM_MAX_POINTS = 1800  # largest window, in granularity periods
 KPM_GRANULARITY_DEFAULT_MS = 1000
@@ -62,6 +69,7 @@ class Bridge:
         self._knowledge = knowledge
         self._control_plane = control_plane
         self._kpm = kpm
+        self._identities: dict[tuple, UeIdentity | None] = {}
         self.audit = audit or AuditLog()
         self.approvals = approvals or ApprovalStore()
         self._locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -163,6 +171,32 @@ class Bridge:
             for e in self.telemetry.events()
         ]
 
+    def ran_overview(self) -> list[RanBaseStation]:
+        """Base stations and their UEs: E2SM-CP telemetry, or the legacy MobiFlow data
+        in simulation mode."""
+        if self._control_plane is None:
+            return from_network(self.network())
+        cp = self._control_plane
+        out, cache = [], {}
+        for node in cp.nodes():
+            ues = cp.ue_contexts(node.me_id)
+            identities = {u.ran_ue_id: self._identity(node.me_id, u, cache) for u in ues}
+            out.append(base_station_view(node, cp.stream(node.me_id), ues, identities))
+        self._identities = cache  # forget UEs whose context expired
+        return out
+
+    def _identity(self, me_id: str, ue: UeContext, cache: dict) -> UeIdentity | None:
+        """A UE's identity is in an early event, so it is looked up once."""
+        key = (me_id, ue.ran_ue_id, ue.first_t_us)
+        identity = self._identities.get(key)
+        if key not in self._identities:
+            events = self.control_plane.ue_events(me_id, ue.ran_ue_id, IDENTITY_EVENTS)
+            identity = identity_from_events(events)
+        # Keep looking while the UE may still register with a value.
+        if (identity and identity.value) or ue.n_events >= IDENTITY_EVENTS:
+            cache[key] = identity
+        return identity
+
     # ------------------------------------------------- control-plane telemetry
 
     @property
@@ -226,9 +260,23 @@ class Bridge:
         return self._kpm
 
     def kpm_overview(self) -> list[KpmNodeOverview]:
-        """Every E2 node with a KPM subscription and its newest record."""
-        kpm = self.kpm
-        return [KpmNodeOverview(node=n, latest=kpm.latest(n.me_id)) for n in kpm.nodes()]
+        """Every E2 node with KPM measurements and its newest record.
+
+        A node that disconnected has no subscription details any more; its
+        granularity and measurements are taken from its newest record.
+        """
+        out = []
+        for node in self.kpm.nodes():
+            latest = self.kpm.latest(node.me_id)
+            if latest is not None:
+                node = node.model_copy(
+                    update={
+                        "granularity_ms": node.granularity_ms or latest.granularity_ms,
+                        "measurements": node.measurements or list(latest.values),
+                    }
+                )
+            out.append(KpmNodeOverview(node=node, latest=latest))
+        return out
 
     def kpm_series(
         self, node: str, window_ms: int | None = None, after_ms: int | None = None
@@ -263,7 +311,10 @@ class Bridge:
             records = kpm.records(node, [t for t in times if t > low])
 
         measurements = list(info.measurements)
-        for r in records:
+        named_by = records
+        if not measurements and not records and (latest := kpm.latest(node)):
+            named_by = [latest]  # an inactive node with nothing new
+        for r in named_by:
             measurements += [m for m in r.values if m not in measurements]
         return KpmSeries(
             node=node,

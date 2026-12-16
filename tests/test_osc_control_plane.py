@@ -15,7 +15,7 @@ from mobibridge.adapters.osc import KubeError, OscControlPlaneStore, SdlError  #
 from mobibridge.adapters.osc.sdl import SdlReader, event_key, sdl_address  # noqa: E402
 from mobibridge.adapters.sim import SimTelemetryStore, SimXAppManager  # noqa: E402
 from mobibridge.config import OscSettings  # noqa: E402
-from mobibridge.models import CpEvent, base_stations  # noqa: E402
+from mobibridge.models import CpEvent, base_stations, identity_from_events  # noqa: E402
 
 FIXTURE = Path(__file__).parent / "fixtures" / "e2sm_cp.json"
 NODE = "gnb_208_099_00bc614e"
@@ -90,6 +90,24 @@ def test_nodes_are_found_from_streams_without_a_node_set(fake, store):
     [node] = store.nodes()
     assert node.me_id == NODE
     assert node.attributes == []
+
+
+def test_disconnected_nodes_come_last_without_a_status(fake, store):
+    fake.strings[f"{NS}stream:gnb_001_001_0001"] = json.dumps({"head": -1})
+    fake.sets[f"{NS}ues:gnb_001_001_0002"] = {"x"}
+    assert [(n.me_id, n.status) for n in store.nodes()] == [
+        (NODE, "active"),
+        ("gnb_001_001_0001", None),
+        ("gnb_001_001_0002", None),
+    ]
+
+
+def test_ue_events(fake, store):
+    ue = "6b203fc500000001"
+    assert [e.idx for e in store.ue_events(NODE, ue, 3)] == [4, 5, 6]
+    fake.delete(f"{NS}{event_key(NODE, 5)}")
+    assert [e.idx for e in store.ue_events(NODE, ue, 3)] == [4, 6]
+    assert store.ue_events(NODE, "nope", 3) == []
 
 
 def test_stream(store):
@@ -226,6 +244,71 @@ def test_overview(bridge):
     assert overview.node.me_id == NODE
     assert overview.stream.head == 54
     assert len(overview.ues) == 2
+
+
+# ------------------------------------------------------------ RAN overview
+
+
+def test_ran_overview(bridge):
+    [bs] = bridge.ran_overview()
+    assert (bs.id, bs.active, bs.subscription_status) == (NODE, True, "active")
+    assert (bs.mcc, bs.mnc, bs.cell_ids) == ("208", "99", [12345678])
+    assert bs.last_event_ms == 1797275640296
+    assert [(u.du_ue_id, u.state.value) for u in bs.ues] == [
+        (25359, "released"),
+        (35835, "connected"),
+    ]
+    assert bs.ues[0].identity.model_dump() == {"type": "SUCI", "value": "2089900004778"}
+    assert bs.ues[0].last_update_ms == 1797275640291
+    assert bs.connected_du_ue_ids() == {35835}
+
+
+def test_a_removed_node_record_makes_the_base_station_inactive(fake, bridge):
+    fake.delete(f"{NS}nodes")
+    fake.delete(f"{NS}node:{NODE}")
+    [bs] = bridge.ran_overview()
+    assert not bs.active and bs.subscription_status is None
+    assert [u.state.value for u in bs.ues] == ["released", "unknown"]
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_the_cell_is_known_without_ues(fake, bridge, removed):
+    fake.delete(f"{NS}ues:{NODE}")
+    if removed:
+        fake.delete(f"{NS}nodes")
+        fake.delete(f"{NS}node:{NODE}")
+    [bs] = bridge.ran_overview()
+    assert (bs.mcc, bs.mnc, bs.cell_ids, bs.ues) == ("208", "99", [12345678], [])
+
+
+def test_a_failed_subscription_is_not_active(fake, bridge):
+    key = f"{NS}node:{NODE}"
+    fake.strings[key] = fake.strings[key].replace('"status": "active"', '"status": "failed"')
+    [bs] = bridge.ran_overview()
+    assert not bs.active and bs.subscription_status == "failed"
+
+
+def test_identities_are_looked_up_once(fake, bridge):
+    bridge.ran_overview()
+    first, fake.calls = fake.calls, 0
+    [bs] = bridge.ran_overview()
+    assert fake.calls == first - 4  # a set and an MGET less for each of the two UEs
+    assert bs.ues[1].identity.value == "2089900004778"
+
+
+def test_an_identity_without_a_value_keeps_its_type():
+    e = event("UL", "a", "b", **{"nas.mobile_identity_type": 2})
+    assert identity_from_events([e]).model_dump() == {"type": "5G-GUTI", "value": None}
+    assert identity_from_events([]) is None
+
+
+def test_ran_overview_in_simulation_uses_the_sample_network():
+    bridge = Bridge.from_config(BridgeConfig())
+    network = bridge.network()
+    view = bridge.ran_overview()
+    assert [b.id for b in view] == [str(c) for c in network.cells]
+    active = {(c, ue) for b in view for c in b.cell_ids for ue in b.connected_du_ue_ids()}
+    assert active == network.active_ue_keys()
 
 
 def test_simulation_mode_has_no_control_plane():
